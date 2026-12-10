@@ -243,7 +243,7 @@ PayMatch 的商家收款地址也必須改成那個真實地址。示範資料�
 
 ## 六、未涵蓋範圍
 
-- **PostgreSQL / Docker Compose：** 撰寫時 Docker 引擎沒有回應，尚未執行。程式沒有使用 SQLite 專屬語法，但仍需實測，特別是並行寫入時的鎖定行為。
+- **PostgreSQL / Docker Compose：** 本機未跑（Docker 引擎沒有回應），改由 GitHub Actions 在每次推送時以 Docker Compose 啟動，跑 `concurrency_check.py` 與 `verify_flows.py`，已通過。
 - **與真實 base-usdc-indexer 和區塊鏈的串接：** 未實測。事件與簽章格式依它的原始碼實作，並由模擬器和指令腳本驗證。
 - **並行壓力測試：** `python scripts/concurrency_check.py` 以 20 條執行緒同時送 webhook。SQLite 本機已通過（修正前會少算 7 USDC，見下方）；PostgreSQL 由 CI 在 Docker Compose 上執行。
   - 發現的問題：SQLite 的 Python 驅動預設在第一次寫入才開始交易，兩個請求會讀到同一個已付金額，後寫的蓋掉先寫的。修正為每個交易以 `BEGIN IMMEDIATE` 開始。

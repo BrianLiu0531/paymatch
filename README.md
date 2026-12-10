@@ -58,7 +58,7 @@ cp .env.example .env    # 填入 WEBHOOK_SECRET 與 POSTGRES_PASSWORD
 docker compose up --build
 ```
 
-> 這個方式尚未在本機實際跑過（撰寫時 Docker 服務沒有啟動）。資料庫相關程式碼沒有使用 SQLite 專屬語法，但 PostgreSQL 路徑還需要實測。
+> 這個方式由 GitHub Actions 在每次推送時實際建置與啟動，並對容器跑並行測試與 API 流程檢查（見 `.github/workflows/ci.yml`）。
 
 ## 測試資料
 
@@ -151,7 +151,7 @@ pytest
 | 簽章驗證、對帳、入帳、回滾、權限、輸入驗證 | 真實運作，有測試 |
 | 鏈上事件 | 模擬。格式與 base-usdc-indexer 相同，由模擬器或腳本產生，沒有連到區塊鏈 |
 | 與 base-usdc-indexer 實際串接 | 未實測。簽章與事件格式依它的原始碼實作，需要把它的 webhook URL 指到 `/webhooks/indexer` |
-| PostgreSQL / Docker Compose | 未實測，見上方說明 |
+| PostgreSQL / Docker Compose | 真的。CI 每次推送都以 Docker Compose 啟動並測試 |
 | 台幣換算、通知、出金 | 未實作（見下一步） |
 
 ## 資訊安全
@@ -192,7 +192,7 @@ pytest
 - **同一付款地址同時有多張未結請款單時，自動入帳只能先到先付。** 未對應款項已可手動指派；若要讓同一地址的多張請款單也自動分開，下一步可替每張請款單加上唯一的金額尾數。
 - 沒有資料庫遷移工具，啟動時以 `create_all` 建表。上線前要改用 Alembic。
 - 登入失敗次數記在記憶體（同一帳號＋IP 5 次、同一 IP 20 次），只適用單一程序；多台機器時要改用 Redis。
-- 並行測試（`scripts/concurrency_check.py`：同一事件同時送 20 次、20 筆轉帳同時搶兩張請款單）在 SQLite 本機已通過，PostgreSQL 版本由 GitHub Actions 在 Docker Compose 上執行。
+- 並行測試（`scripts/concurrency_check.py`：同一事件同時送 20 次、20 筆轉帳同時搶兩張請款單）在 SQLite 本機與 CI 的 PostgreSQL（Docker Compose）上都已通過。
 - 錢包地址只檢查格式，沒有做 EIP-55 大小寫校驗。
 - 下一步功能：
   - 入帳時以 LINE 通知商家（可沿用本人的 line-claude-bot）。
