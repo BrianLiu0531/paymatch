@@ -91,3 +91,21 @@ class InvoiceHistory(Base):
     reason: Mapped[str] = mapped_column(String(200))
     event_id: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AuditLog(Base):
+    """Security-relevant actions in one place: logins, password changes, money moved by hand,
+    rejected webhooks. Each row is also written as one JSON line to the `paymatch.audit` logger,
+    so a log shipper can forward it to a central store."""
+
+    __tablename__ = "audit_logs"
+    __table_args__ = (Index("ix_audit_merchant_time", "merchant_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    merchant_id: Mapped[int | None] = mapped_column(
+        ForeignKey("merchants.id", ondelete="SET NULL"), nullable=True
+    )
+    action: Mapped[str] = mapped_column(String(40))
+    ip: Mapped[str] = mapped_column(String(64), default="-")
+    detail: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

@@ -62,6 +62,7 @@ def main():
     c = httpx.Client(base_url=B, timeout=30)
     r = c.post("/api/auth/login", json={"email": "demo@paymatch.test", "password": "Demo1234!"})
     r.raise_for_status()
+    c.headers["X-CSRF-Token"] = c.cookies.get("pm_csrf")
 
     def new_invoice(payer, amount):
         r = c.post("/api/invoices", json={"payerAddress": payer, "amount": amount, "dueInDays": 7, "memo": "concurrency"})

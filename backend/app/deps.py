@@ -1,6 +1,7 @@
 import re
+import secrets
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -30,3 +31,25 @@ def owned_invoice(db: Session, merchant: Merchant, invoice_id: str) -> Invoice:
     if inv is None or inv.merchant_id != merchant.id:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "找不到這張請款單"})
     return inv
+
+
+# ---- CSRF: double-submit cookie ------------------------------------------------------------
+# The session cookie is httpOnly. Next to it sits a readable random token; every state-changing
+# /api request must echo it in X-CSRF-Token. Another site can make the browser send cookies, but
+# cannot read this one, so it cannot forge the header.
+
+CSRF_COOKIE = "pm_csrf"
+CSRF_HEADER = "x-csrf-token"
+CSRF_EXEMPT = frozenset({"/api/auth/login"})  # no session yet; login is throttled instead
+
+
+def set_csrf_cookie(response: Response, settings) -> None:
+    response.set_cookie(
+        CSRF_COOKIE,
+        secrets.token_urlsafe(32),
+        max_age=settings.session_hours * 3600,
+        httponly=False,  # the page must read it to send it back
+        samesite="strict",
+        secure=settings.cookie_secure,
+        path="/",
+    )

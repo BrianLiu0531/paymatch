@@ -6,6 +6,7 @@ import { useMe } from "./hooks";
 import InvoiceDetailPage from "./pages/InvoiceDetailPage";
 import InvoicesPage from "./pages/InvoicesPage";
 import LoginPage from "./pages/LoginPage";
+import SecurityPage from "./pages/SecurityPage";
 import UnmatchedPage from "./pages/UnmatchedPage";
 
 function RequireAuth() {
@@ -24,6 +25,7 @@ export default function App() {
         <Route index element={<InvoicesPage />} />
         <Route path="invoices/:id" element={<InvoiceDetailPage />} />
         <Route path="unmatched" element={<UnmatchedPage />} />
+        <Route path="security" element={<SecurityPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

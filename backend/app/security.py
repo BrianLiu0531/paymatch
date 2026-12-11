@@ -101,3 +101,35 @@ def verify_signature(
     expected = sign(secret, timestamp, body)
     if not hmac.compare_digest(expected.encode(), signature.encode()):
         raise SignatureError("mismatch", "簽章不符，事件來源無法驗證")
+
+
+# ---- Password policy -----------------------------------------------------------------------
+# Length and a blocklist rather than composition rules (NIST SP 800-63B).
+
+PASSWORD_MIN, PASSWORD_MAX = 10, 128
+COMMON_PASSWORDS = frozenset(
+    """
+    password password1 password123 passw0rd 1234567890 12345678910 123456789 0987654321 qwertyuiop
+    qwerty123 qwerty1234 1q2w3e4r5t 1qaz2wsx3edc iloveyou123 abc1234567 abcd123456 admin12345
+    administrator welcome123 letmein123 changeme123 football123 baseball123 sunshine123 princess123
+    dragon1234 monkey1234 aa12345678 a123456789 zxcvbnm123 asdfghjkl1 11111111111 00000000000
+    paymatch123 paymatch2026 usdc123456
+    """.split()
+)
+
+
+def password_problem(password: str, email: str) -> str | None:
+    """Why this password is not allowed, or None if it is."""
+    if len(password) < PASSWORD_MIN:
+        return f"密碼至少需要 {PASSWORD_MIN} 個字元"
+    if len(password) > PASSWORD_MAX:
+        return f"密碼不可超過 {PASSWORD_MAX} 個字元"
+    lower = password.lower()
+    if lower in COMMON_PASSWORDS:
+        return "這個密碼太常見，請換一個"
+    if len(set(password)) < 4:
+        return "密碼重複的字元太多，請換一個"
+    local = email.split("@")[0].lower()
+    if len(local) >= 3 and local in lower:
+        return "密碼不可包含 Email 的帳號名稱"
+    return None

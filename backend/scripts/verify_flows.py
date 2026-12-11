@@ -45,7 +45,10 @@ def ev(units, sender, receiver="0xa11ce00000000000000000000000000000000001", ety
 
 
 def login(c, email, pw):
-    return c.post(f"{B}/api/auth/login", json={"email": email, "password": pw})
+    r = c.post(f"{B}/api/auth/login", json={"email": email, "password": pw})
+    if r.status_code == 200:
+        c.headers["X-CSRF-Token"] = c.cookies.get("pm_csrf")  # echo the CSRF cookie, as the frontend does
+    return r
 
 
 a = httpx.Client()
@@ -109,3 +112,9 @@ rec("S16 headers", {k: h.get(k) for k in ["content-security-policy", "x-frame-op
 x = a.post(f"{B}/api/dev/simulate", json={"invoiceId": fresh, "scenario": "pay_full"}).json()
 rec("S17 signature in sim response", x["sent"]["headers"]["X-Indexer-Signature"])
 r = a.get(f"{B}/api/config"); rec("S18 config", r.json())
+nocsrf = httpx.Client(); login(nocsrf, "demo@paymatch.test", "Demo1234!"); del nocsrf.headers["X-CSRF-Token"]
+r = nocsrf.post(f"{B}/api/invoices", json={"payerAddress": PAYER_FRESH, "amount": "1", "dueInDays": 7})
+rec("S19 write without CSRF token", f"{r.status_code} {r.json()['error']['code']}")
+r = a.post(f"{B}/api/auth/password", json={"currentPassword": "Demo1234!", "newPassword": "password123"})
+rec("S20 weak new password", f"{r.status_code} {r.json()['error']['fields']}")
+rec("S21 audit log", [e["action"] for e in a.get(f"{B}/api/audit").json()["entries"][:3]])

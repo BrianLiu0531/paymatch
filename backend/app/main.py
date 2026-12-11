@@ -1,3 +1,4 @@
+import hmac
 import logging
 from pathlib import Path
 
@@ -10,7 +11,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .config import Settings, load_settings
 from .db import Base, make_engine
-from .routers import auth, invoices, simulator, webhooks
+from .deps import CSRF_COOKIE, CSRF_EXEMPT, CSRF_HEADER
+from .routers import audit, auth, invoices, simulator, webhooks
 from .security import LoginLimiter
 from .seed import seed_demo
 
@@ -113,6 +115,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.middleware("http")
+    async def _csrf(request: Request, call_next):
+        path = request.url.path
+        if request.method not in ("GET", "HEAD", "OPTIONS") and path.startswith("/api/") and path not in CSRF_EXEMPT:
+            cookie = request.cookies.get(CSRF_COOKIE, "")
+            header = request.headers.get(CSRF_HEADER, "")
+            if not cookie or not hmac.compare_digest(cookie.encode(), header.encode()):
+                return JSONResponse(
+                    {"error": {"code": "csrf_failed", "message": "請求來源驗證失敗，請重新整理頁面後再試"}},
+                    status_code=403,
+                )
+        return await call_next(request)
+
+    # Registered after _csrf, so it wraps it: a CSRF rejection still gets the security headers.
+    @app.middleware("http")
     async def _security_headers(request: Request, call_next):
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -130,6 +146,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(invoices.router)
+    app.include_router(audit.router)
     app.include_router(webhooks.router)
     if settings.enable_simulator:
         app.include_router(simulator.router)

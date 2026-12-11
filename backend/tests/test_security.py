@@ -90,7 +90,7 @@ def test_cannot_simulate_on_another_merchants_invoice(client):
 
 def test_api_requires_login(client):
     assert client.get("/api/invoices").status_code == 401
-    assert client.post("/api/invoices", json={}).status_code in (400, 401)
+    assert client.post("/api/invoices", json={}).status_code in (401, 403)  # 403: no CSRF token
 
 
 def test_logout_revokes_the_session(client):

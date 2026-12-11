@@ -126,7 +126,7 @@ def simulate(
 
     body = json.dumps({"events": [event]}, separators=(",", ":")).encode()
     signature = sign(secret, str(timestamp), body)
-    status, payload = ingest(db, settings, body, str(timestamp), signature)
+    status, payload = ingest(db, settings, body, str(timestamp), signature, "simulator")
 
     db.expire_all()
     inv = owned_invoice(db, merchant, data.invoiceId)

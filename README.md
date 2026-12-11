@@ -73,7 +73,7 @@ docker compose up --build
 
 ## 驗收步驟
 
-> 完整的測試流程與實際結果（正常 5 項、例外 11 項、資安 18 項，以及不經過網站、模擬外部 indexer 與攻擊者的外部流程 19 項）見 [TESTING.md](TESTING.md)。對執行中的服務執行 `python backend/scripts/verify_flows.py`，可以一次重跑所有 API 層級的案例。
+> 完整的測試流程與實際結果（正常 5 項、例外 11 項、資安 22 項，以及不經過網站、模擬外部 indexer 與攻擊者的外部流程 19 項）見 [TESTING.md](TESTING.md)。對執行中的服務執行 `python backend/scripts/verify_flows.py`，可以一次重跑所有 API 層級的案例。
 
 ### 正常流程
 
@@ -112,7 +112,7 @@ cd backend
 pytest
 ```
 
-共 41 個測試，涵蓋：正常入帳、部分付款後補足、多付、重複事件只入帳一次、reorg 回滾（重複的回滾通知也只處理一次）、同一付款地址先到先付、未對應款項、逾期後付款不入帳、浮點數精度、偽造或竄改或過期的簽章、越權存取、登入失敗次數限制、登出後 session 失效、輸入驗證，模擬器關閉時端點不存在、未知事件類型不阻塞批次，不使用過期快取的金額、未對應款項手動指派（含逾期、跨商家、重複指派、reorg 前後），以及 Swagger 可關閉、依 IP 的登入限制。
+共 54 個測試，涵蓋：正常入帳、部分付款後補足、多付、重複事件只入帳一次、reorg 回滾（重複的回滾通知也只處理一次）、同一付款地址先到先付、未對應款項、逾期後付款不入帳、浮點數精度、偽造或竄改或過期的簽章、越權存取、登入失敗次數限制、登出後 session 失效、輸入驗證，模擬器關閉時端點不存在、未知事件類型不阻塞批次，不使用過期快取的金額、未對應款項手動指派（含逾期、跨商家、重複指派、reorg 前後），以及 Swagger 可關閉、依 IP 的登入限制、CSRF 防護、密碼規則與變更密碼、登入失敗警示、安全紀錄。
 
 ## API
 
@@ -121,6 +121,8 @@ pytest
 | POST | `/api/auth/login` | 登入，設定 httpOnly cookie |
 | POST | `/api/auth/logout` | 登出並撤銷 session |
 | GET | `/api/auth/me` | 目前登入的商家 |
+| POST | `/api/auth/password` | 變更密碼 `{currentPassword, newPassword}`，成功後登出其他裝置 |
+| GET | `/api/audit` | 自己帳號的安全紀錄（最近 100 筆） |
 | GET | `/api/invoices?status=` | 列出自己的請款單 |
 | POST | `/api/invoices` | 建立請款單 `{payerAddress, amount, dueInDays, memo}` |
 | GET | `/api/invoices/{id}` | 請款單、狀態歷程與鏈上事件 |
@@ -130,6 +132,8 @@ pytest
 | POST | `/api/dev/simulate` | 模擬器，只在 `ENABLE_SIMULATOR=true` 時存在 |
 
 錯誤一律回傳 `{"error": {"code", "message", "fields"?}}`，不含 SQL 或堆疊資訊。
+
+除了登入以外，`/api/*` 的寫入請求（POST）都要帶 `X-CSRF-Token` 標頭，值為登入時設定的 `pm_csrf` cookie；前端會自動帶上。用 curl 時，登入後執行 `CSRF=$(awk '/pm_csrf/{print $7}' jar)`，之後的 POST 加上 `-H "X-CSRF-Token: $CSRF"`。
 
 ## 業務規則
 
@@ -165,6 +169,10 @@ pytest
 | SQL Injection | 全部使用 SQLAlchemy 參數化查詢；狀態篩選只接受固定值 | `test_status_filter_rejects_unknown_values`、`test_malformed_event_is_400_without_internals` | 400，回應不含 SQL |
 | 密碼暴力破解 | scrypt 雜湊；同一帳號與 IP 15 分鐘內失敗 5 次即鎖定；未知帳號也跑一次雜湊，避免從回應時間推測帳號是否存在 | `test_login_is_throttled_after_five_failures` | 第 6 次回 429 |
 | Session 被竊或濫用 | 隨機 token，資料庫只存 SHA-256；cookie 設 httpOnly 與 SameSite=Lax，HTTPS 時加 Secure；登出即刪除 | `test_session_cookie_is_httponly`、`test_logout_revokes_the_session` | 通過 |
+| 跨站請求偽造（CSRF） | Double-submit cookie：登入時另設一個 JS 可讀的隨機 `pm_csrf` cookie（SameSite=Strict），所有 `/api/*` 寫入請求都要在 `X-CSRF-Token` 標頭帶回相同的值，以 `compare_digest` 比對。其他網站能讓瀏覽器送出 cookie，但讀不到它的值 | `test_state_change_without_csrf_header_is_refused`、`test_wrong_csrf_header_is_refused` | 403 `csrf_failed`，偽造的登出沒有生效 |
+| 弱密碼 | 依 NIST SP 800-63B：至少 10 字元、最多 128；擋常見密碼、重複字元與包含 Email 帳號名稱的密碼。變更密碼要輸入目前密碼，失敗 5 次即暫停；成功後登出其他裝置 | `test_password_policy`、`test_change_password_logs_out_other_devices`、`test_change_password_is_throttled` | 通過 |
+| 帳號被盜用卻不知道 | 登入成功時回報上次成功登入後的失敗次數、是否曾被鎖定、最後一次的時間與 IP，畫面顯示警示 | `test_failed_logins_are_reported_at_next_login` | 只顯示一次 |
+| 事後無法追查 | 稽核日誌集中在 `audit_logs` 資料表：登入成功／失敗／鎖定、登出、變更密碼、建立請款單、手動指派、被拒絕的 webhook；每筆同時以一行 JSON 寫到 `paymatch.audit` logger，可交給 log 收集器轉送集中保存。商家在「安全設定」只看得到自己的紀錄；不記錄 webhook 內容與嘗試登入的 Email | `test_audit_log_records_security_events`、`test_audit_log_is_private_to_each_merchant`、`test_rejected_webhooks_are_audited_without_the_body` | 通過 |
 | 模擬端點被濫用 | 預設關閉，只在 `ENABLE_SIMULATOR=true` 時掛載；需要登入，只能操作自己的請款單；webhook 金鑰只在伺服器端 | `test_simulator_is_absent_unless_enabled` | 關閉時回 404 |
 | 金鑰外洩 | 金鑰只放 `.env`（已列入 `.gitignore`）；`WEBHOOK_SECRET` 未設定或短於 32 字元時拒絕啟動；日誌不記錄 body 與金鑰；模擬器回應只顯示部分簽章 | `test_signature_is_not_returned_in_full`、人工檢查 | 通過 |
 | XSS 與點擊劫持 | React 預設跳脫輸出；備註拒絕控制字元；CSP、`X-Frame-Options: DENY`、`nosniff` | 以 curl 檢查回應標頭 | 標頭存在 |
@@ -194,6 +202,8 @@ pytest
 - 登入失敗次數記在記憶體（同一帳號＋IP 5 次、同一 IP 20 次），只適用單一程序；多台機器時要改用 Redis。
 - 並行測試（`scripts/concurrency_check.py`：同一事件同時送 20 次、20 筆轉帳同時搶兩張請款單）在 SQLite 本機與 CI 的 PostgreSQL（Docker Compose）上都已通過。
 - 錢包地址只檢查格式，沒有做 EIP-55 大小寫校驗。
+- 登入警示目前只顯示在畫面上；接上 Email 或 LINE 後，可以在帳號被鎖定的當下主動通知。
+- 稽核日誌已集中寫入資料表與 JSON 日誌；正式環境還需要設定保存期限，並把日誌轉送到外部儲存。
 - 下一步功能：
   - 入帳時以 LINE 通知商家（可沿用本人的 line-claude-bot）。
   - 匯出含入帳當下台幣價值的 CSV。

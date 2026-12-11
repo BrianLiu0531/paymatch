@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from ..audit import record
 from ..config import Settings
 from ..db import get_db
 from ..reconcile import process_event
@@ -25,7 +26,12 @@ def _error(code: str, message: str) -> dict:
 
 
 def ingest(
-    db: Session, settings: Settings, body: bytes, timestamp: str | None, signature: str | None
+    db: Session,
+    settings: Settings,
+    body: bytes,
+    timestamp: str | None,
+    signature: str | None,
+    ip: str = "-",
 ) -> tuple[int, dict]:
     """Verify, parse and apply one webhook batch. Shared by the endpoint and the simulator,
     so the simulator exercises exactly the same checks a real indexer delivery goes through."""
@@ -40,6 +46,7 @@ def ingest(
         )
     except SignatureError as e:
         log.warning("webhook rejected: %s", e.reason)  # never log the body or the secret
+        record(db, "webhook.rejected", ip=ip, detail=e.reason, commit=True)
         return 401, _error("invalid_signature", e.message)
 
     try:
@@ -83,5 +90,6 @@ async def indexer_webhook(request: Request, db: Session = Depends(get_db)):
         body,
         request.headers.get("x-indexer-timestamp"),
         request.headers.get("x-indexer-signature"),
+        request.client.host if request.client else "-",
     )
     return JSONResponse(payload, status_code=status)

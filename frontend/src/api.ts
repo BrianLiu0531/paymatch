@@ -7,6 +7,25 @@ export interface Merchant {
   receiveAddress: string;
 }
 
+export interface SecurityNotice {
+  failedAttempts: number;
+  locked: boolean;
+  lastFailedAt: string;
+  lastFailedIp: string;
+}
+
+export interface LoginResult extends Merchant {
+  securityNotice: SecurityNotice | null;
+}
+
+export interface AuditEntry {
+  id: number;
+  action: string;
+  ip: string;
+  detail: string;
+  at: string;
+}
+
 export interface Invoice {
   id: string;
   payerAddress: string;
@@ -103,6 +122,12 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   const { json, ...init } = options;
   const headers: Record<string, string> = { Accept: "application/json" };
   if (json !== undefined) headers["Content-Type"] = "application/json";
+  const method = (init.method ?? "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD") {
+    // Double-submit CSRF: echo the readable cookie the server set at login.
+    const csrf = document.cookie.match(/(?:^|;s*)pm_csrf=([^;]+)/)?.[1];
+    if (csrf) headers["X-CSRF-Token"] = decodeURIComponent(csrf);
+  }
 
   let res: Response;
   try {

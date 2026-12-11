@@ -1,16 +1,33 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
-import { api, type Merchant } from "../api";
-import { shortHex } from "../format";
+import { useState } from "react";
+import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { api, type Merchant, type SecurityNotice } from "../api";
+import { formatDateTime, shortHex } from "../format";
+
+export const NOTICE_KEY = "pm_security_notice";
+
+function readNotice(): SecurityNotice | null {
+  try {
+    return JSON.parse(sessionStorage.getItem(NOTICE_KEY) ?? "null");
+  } catch {
+    return null;
+  }
+}
 import { useConfig } from "../hooks";
 
 export default function Layout({ merchant }: { merchant: Merchant }) {
   const config = useConfig();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const [notice, setNotice] = useState(readNotice);
+  const dismiss = () => {
+    sessionStorage.removeItem(NOTICE_KEY);
+    setNotice(null);
+  };
   const logout = useMutation({
     mutationFn: () => api<void>("/api/auth/logout", { method: "POST" }),
     onSettled: () => {
+      sessionStorage.removeItem(NOTICE_KEY);
       queryClient.clear();
       navigate("/login", { replace: true });
     },
@@ -31,6 +48,7 @@ export default function Layout({ merchant }: { merchant: Merchant }) {
               請款單
             </NavLink>
             <NavLink to="/unmatched">未對應款項</NavLink>
+            <NavLink to="/security">安全設定</NavLink>
           </nav>
           <div className="account">
             <div className="account-text">
@@ -54,6 +72,18 @@ export default function Layout({ merchant }: { merchant: Merchant }) {
         </div>
       )}
       <main className="container">
+        {notice && (
+          <div className="alert alert-warn" role="alert">
+            <span>
+              上次登入後，你的帳號有 {notice.failedAttempts} 次登入失敗
+              {notice.locked ? "，並曾因此被暫時鎖定" : ""}。最後一次在 {formatDateTime(notice.lastFailedAt)}
+              ，來源 IP {notice.lastFailedIp}。如果不是你本人，請<Link to="/security" onClick={dismiss}>變更密碼</Link>。
+            </span>
+            <button type="button" className="btn btn-ghost btn-small" onClick={dismiss}>
+              知道了
+            </button>
+          </div>
+        )}
         <Outlet />
       </main>
     </div>

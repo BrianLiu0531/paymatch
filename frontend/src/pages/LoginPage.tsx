@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
-import { api, type Merchant } from "../api";
+import { api, type LoginResult } from "../api";
+import { NOTICE_KEY } from "../components/Layout";
 import { useMe } from "../hooks";
 
 const DEMO_ACCOUNTS = [
@@ -19,8 +20,9 @@ export default function LoginPage() {
 
   const login = useMutation({
     mutationFn: (body: { email: string; password: string }) =>
-      api<Merchant>("/api/auth/login", { method: "POST", json: body }),
-    onSuccess: (merchant) => {
+      api<LoginResult>("/api/auth/login", { method: "POST", json: body }),
+    onSuccess: ({ securityNotice, ...merchant }) => {
+      if (securityNotice) sessionStorage.setItem(NOTICE_KEY, JSON.stringify(securityNotice));
       queryClient.setQueryData(["me"], merchant);
       navigate("/", { replace: true });
     },

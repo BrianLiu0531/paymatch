@@ -1,10 +1,11 @@
 from datetime import timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..audit import client_ip, record
 from ..db import get_db
 from ..deps import current_merchant, owned_invoice
 from ..models import ChainEvent, Invoice, InvoiceHistory, Merchant
@@ -36,7 +37,10 @@ def list_invoices(
 
 @router.post("/invoices", summary="建立請款單", status_code=201)
 def create_invoice(
-    data: InvoiceCreate, merchant: Merchant = Depends(current_merchant), db: Session = Depends(get_db)
+    data: InvoiceCreate,
+    request: Request,
+    merchant: Merchant = Depends(current_merchant),
+    db: Session = Depends(get_db),
 ):
     if data.payerAddress == merchant.receive_address:
         raise HTTPException(
@@ -65,6 +69,7 @@ def create_invoice(
             invoice_id=inv.id, from_status=None, to_status="pending", reason="建立請款單", created_at=now
         )
     )
+    record(db, "invoice.created", merchant_id=merchant.id, ip=client_ip(request), detail=f"{data.amount} USDC")
     db.commit()
     return invoice_out(inv)
 
@@ -102,6 +107,7 @@ def unmatched(merchant: Merchant = Depends(current_merchant), db: Session = Depe
 def assign(
     event_id: int,
     data: AssignIn,
+    request: Request,
     merchant: Merchant = Depends(current_merchant),
     db: Session = Depends(get_db),
 ):
@@ -111,5 +117,12 @@ def assign(
         db.rollback()
         code = "not_found" if e.status == 404 else "conflict"
         raise HTTPException(status_code=e.status, detail={"code": code, "message": e.message})
+    record(
+        db,
+        "unmatched.assigned",
+        merchant_id=merchant.id,
+        ip=client_ip(request),
+        detail=f"款項 #{event_id} 指派到請款單 {inv.id[:8]}",
+    )
     db.commit()
     return invoice_out(inv)

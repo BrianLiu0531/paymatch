@@ -34,6 +34,7 @@ def client(tmp_path):
 def login(client, email="demo@paymatch.test", password="Demo1234!"):
     r = client.post("/api/auth/login", json={"email": email, "password": password})
     assert r.status_code == 200, r.text
+    client.headers["X-CSRF-Token"] = client.cookies["pm_csrf"]  # what the frontend sends back
     return r
 
 

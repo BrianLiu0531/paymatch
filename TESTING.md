@@ -2,10 +2,10 @@
 
 這份文件列出所有測試流程，分成四類：正常流程、例外流程、資安測試，以及不經過網站、模擬外部系統與攻擊者的外部操作流程。每個案例都寫明操作步驟、預期結果和實際結果。
 
-- **執行日期：** 2026-12-10
+- **執行日期：** 2026-12-12（資安強化項目）；其餘 2026-12-10
 - **環境：** Windows 11、Python 3.13、Node.js 24、SQLite，本機執行（`ENABLE_SIMULATOR=true`、`SEED_DEMO=true`）
-- **結論：** 自動化測試 41 個全部通過；正常流程 5 項、例外流程 11 項、資安測試 18 項、外部操作流程 19 項，實際結果都與預期相符。
-- **尚未在 PostgreSQL（Docker Compose）環境執行**，見文末「未涵蓋範圍」。
+- **結論：** 自動化測試 54 個全部通過；正常流程 5 項、例外流程 11 項、資安測試 22 項、外部操作流程 19 項，實際結果都與預期相符。
+- **PostgreSQL（Docker Compose）：** 由 GitHub Actions 在每次推送時啟動並執行並行檢查與 API 流程檢查，見文末「未涵蓋範圍」。
 
 ## 如何重跑
 
@@ -96,6 +96,10 @@ python scripts/verify_flows.py
 | S16 | XSS 與點擊劫持 | 檢查首頁回應標頭 | 有 CSP、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff` | 符合：三者都存在 |
 | S17 | 金鑰外洩 | 檢查模擬器回應中的簽章 | 只顯示前段並以「…」截斷 | 符合：`sha256=xxxxxxxxxxxxxxxx…` |
 | S18 | 模擬端點被濫用 | 以 `ENABLE_SIMULATOR=false` 啟動後呼叫 `/api/dev/simulate` | 404，端點不存在 | 符合：自動化測試 `test_simulator_is_absent_unless_enabled` |
+| S19 | 跨站請求偽造（CSRF） | 已登入，但 POST `/api/invoices` 時不帶 `X-CSRF-Token` | 403 `csrf_failed`，沒有建立請款單 | 符合：403 `csrf_failed` |
+| S20 | 弱密碼 | 變更密碼時新密碼填 `password123` | 400，`newPassword`「這個密碼太常見，請換一個」 | 符合：400 |
+| S21 | 事後追查 | 登入、登出、建立請款單後讀 `/api/audit` | 依時間倒序列出這些動作與來源 IP | 符合：`login.success`、`logout`… |
+| S22 | 帳號被盜用卻不知道 | 以錯誤密碼登入商家 B 兩次，再用正確密碼登入 | 畫面顯示「上次登入後，你的帳號有 2 次登入失敗」與時間、IP | 符合（介面截圖確認） |
 
 **介面上的越權存取測試（S9 的人工版本）：**
 1. 以商家 B 登入，開啟它唯一的請款單，複製網址。
@@ -125,8 +129,8 @@ P=0x$(openssl rand -hex 20)        # 這次測試用的客戶付款地址
 
 | 編號 | 指令 | 預期結果 | 實際結果 |
 |---|---|---|---|
-| X1 | `curl -c jar -H 'Content-Type: application/json' -d '{"email":"demo@paymatch.test","password":"Demo1234!"}' $B/api/auth/login` | 商家以指令登入，200，cookie 存進 `jar` | 符合：200 |
-| X2 | `curl -b jar -H 'Content-Type: application/json' -d "{\"payerAddress\":\"$P\",\"amount\":\"600\",\"dueInDays\":7,\"memo\":\"external flow\"}" $B/api/invoices` | 201，建立 600 USDC 的請款單，記下回傳的 `id` | 符合：201 |
+| X1 | `curl -c jar -H 'Content-Type: application/json' -d '{"email":"demo@paymatch.test","password":"Demo1234!"}' $B/api/auth/login && CSRF=$(awk '/pm_csrf/{print $7}' jar)` | 商家以指令登入，200，cookie 存進 `jar`，CSRF token 存進 `$CSRF`（之後的 POST 都要帶） | 符合：200 |
+| X2 | `curl -b jar -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -d "{\"payerAddress\":\"$P\",\"amount\":\"600\",\"dueInDays\":7,\"memo\":\"external flow\"}" $B/api/invoices` | 201，建立 600 USDC 的請款單，記下回傳的 `id` | 符合：201 |
 | X3 | `python scripts/send_webhook.py pay --payer $P --amount 250` | 200，`credited`；請款單 部分付款、paid=250.00 | 符合：partial，paid=250.00 |
 | X4 | `python scripts/send_webhook.py pay --payer $P --amount 350 --repeat 2` | 模擬 indexer 重試：第一次 `credited`，第二次 `duplicate`；請款單 已入帳、paid=600.00 | 符合：credited、duplicate；paid，600.00 |
 | X5 | `python scripts/send_webhook.py revert --tx <X4 印出的 txHash> --block-hash <X4 印出的 blockHash> --payer $P --amount 350 --repeat 2` | 模擬區塊重組：第一次 `reverted`，第二次 `duplicate`；退回 部分付款、paid=250.00 | 符合：reverted、duplicate；partial，250.00 |
@@ -152,19 +156,19 @@ P=0x$(openssl rand -hex 20)        # 這次測試用的客戶付款地址
 |---|---|---|---|---|
 | A6 | `curl $B/api/invoices` | 不登入直接讀資料 | 401「請先登入」 | 符合：401 |
 | A7 | `curl -b "pm_session=guess123" $B/api/invoices` | 偽造 session cookie | 401 | 符合：401 |
-| A8 | `curl -b jar -H 'Content-Type: application/json' -d '{"payerAddress":"<script>alert(1)</script>","amount":"-1","dueInDays":999,"memo":"x","admin":true}' $B/api/invoices` | 跳過前端驗證，送入惡意值，並多塞 `admin` 欄位 | 400，四個欄位各自回中文錯誤，`admin` 被拒絕 | 符合：400；payerAddress、amount、dueInDays「不可大於 90」、admin「不允許的欄位」 |
+| A8 | `curl -b jar -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -d '{"payerAddress":"<script>alert(1)</script>","amount":"-1","dueInDays":999,"memo":"x","admin":true}' $B/api/invoices` | 跳過前端驗證，送入惡意值，並多塞 `admin` 欄位 | 400，四個欄位各自回中文錯誤，`admin` 被拒絕 | 符合：400；payerAddress、amount、dueInDays「不可大於 90」、admin「不允許的欄位」 |
 | A9 | 以 Big5 編碼的 body 送出（見下方說明） | 非 UTF-8 編碼的請求 | 400「請求內容不是有效的 JSON，請確認使用 UTF-8 編碼」 | 符合：400，`invalid_json` |
-| A10 | `curl -b jar -H 'Content-Type: application/json' -d "{\"payerAddress\":\"0x$(openssl rand -hex 20)\",\"amount\":\"1\",\"dueInDays\":7,\"memo\":\"<img src=x onerror=alert(1)>\"}" $B/api/invoices` | 在備註塞入 XSS 字串 | 201，原樣存成文字；網站以純文字顯示，不執行 | 符合：201，存為原字串。React 會跳脫輸出，CSP 也禁止 inline script |
+| A10 | `curl -b jar -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -d "{\"payerAddress\":\"0x$(openssl rand -hex 20)\",\"amount\":\"1\",\"dueInDays\":7,\"memo\":\"<img src=x onerror=alert(1)>\"}" $B/api/invoices` | 在備註塞入 XSS 字串 | 201，原樣存成文字；網站以純文字顯示，不執行 | 符合：201，存為原字串。React 會跳脫輸出，CSP 也禁止 inline script |
 | A11 | 以商家 B 登入取得其請款單 `id`，再執行 `curl -b jar $B/api/invoices/<B 的 id>` | 用 A 的身分讀 B 的資料（IDOR） | 404，與不存在相同 | 符合：404 |
-| A12 | `curl -b jar -H 'Content-Type: application/json' -d '{"invoiceId":"<B 的 id>","scenario":"pay_full"}' $B/api/dev/simulate` | 用 A 的身分操作 B 的請款單 | 404 | 符合：404 |
-| A14 | 商家 A 登入後，`curl -b jar -H 'Content-Type: application/json' -d '{"invoiceId":"<B 的 id>"}' $B/api/unmatched/<A 的款項 id>/assign` | 把自己的未對應款項指派到別家的請款單 | 404 | 由 `test_cannot_assign_across_merchants` 自動驗證 |
+| A12 | `curl -b jar -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -d '{"invoiceId":"<B 的 id>","scenario":"pay_full"}' $B/api/dev/simulate` | 用 A 的身分操作 B 的請款單 | 404 | 符合：404 |
+| A14 | 商家 A 登入後，`curl -b jar -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -d '{"invoiceId":"<B 的 id>"}' $B/api/unmatched/<A 的款項 id>/assign` | 把自己的未對應款項指派到別家的請款單 | 404 | 由 `test_cannot_assign_across_merchants` 自動驗證 |
 | A13 | `for i in 1 2 3 4 5 6; do curl -s -o /dev/null -w "%{http_code} " -H 'Content-Type: application/json' -d '{"email":"attacker@paymatch.test","password":"guess'$i'"}' $B/api/auth/login; done` | 用腳本暴力猜密碼 | 前 5 次 401，第 6 次 429 | 符合：401 401 401 401 401 429 |
 
 **A9 的做法：** 把 Big5 位元組寫進檔案再送出，不能直接放在命令列參數裡。在 Windows 上，命令列參數會先被轉成 `??`，實際上測不到。
 
 ```bash
 printf '{"payerAddress":"0x1111111111111111111111111111111111111111","amount":"1","dueInDays":7,"memo":"\xa4\xa4\xa4\xe5"}' > big5.json
-curl -b jar -H 'Content-Type: application/json' --data-binary @big5.json $B/api/invoices
+curl -b jar -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' --data-binary @big5.json $B/api/invoices
 ```
 
 **這一節實際發現並修正的問題：**
@@ -195,7 +199,7 @@ OUTBOX_WEBHOOK_SECRET=<與 PayMatch 的 WEBHOOK_SECRET 相同>   # indexer 要�
 
 PayMatch 的商家收款地址也必須改成那個真實地址。示範資料的地址是虛構的，在鏈上不會有轉帳。
 
-## 五、自動化測試清單（41 個，全部通過）
+## 五、自動化測試清單（54 個，全部通過）
 
 | 檔案 | 測試 | 驗證內容 |
 |---|---|---|
@@ -238,6 +242,19 @@ PayMatch 的商家收款地址也必須改成那個真實地址。示範資料�
 | | test_reorged_unmatched_payment_leaves_the_list_and_cannot_be_assigned | 被回滾的未對應款項自動移除、不能指派 |
 | | test_reorg_after_manual_assignment_reverts_it | 指派後發生 reorg，金額會被扣回 |
 | | test_overpaid_amount_is_reported | 多付金額會回報 |
+| test_hardening.py | test_login_sets_a_readable_csrf_cookie | CSRF cookie 可讀、SameSite=Strict；session cookie 仍是 httpOnly |
+| | test_state_change_without_csrf_header_is_refused | 不帶 CSRF 標頭的寫入請求回 403，且仍帶安全標頭 |
+| | test_wrong_csrf_header_is_refused | 猜錯的 CSRF 值回 403，偽造的登出沒有生效 |
+| | test_reads_and_webhooks_do_not_need_csrf | 讀取與 webhook（改用 HMAC）不需要 CSRF |
+| | test_me_reissues_a_missing_csrf_cookie | 舊 session 沒有 CSRF cookie 時會自動補發 |
+| | test_password_policy | 長度、常見密碼、重複字元、包含 Email 帳號名稱 |
+| | test_change_password_logs_out_other_devices | 變更密碼後本裝置保持登入，其他裝置被登出，舊密碼失效 |
+| | test_change_password_rejects_weak_or_wrong | 目前密碼錯誤或新密碼太弱回 400 |
+| | test_change_password_is_throttled | 目前密碼猜錯 5 次後回 429 |
+| | test_failed_logins_are_reported_at_next_login | 下次登入回報失敗次數、鎖定與 IP，只回報一次 |
+| | test_audit_log_records_security_events | 安全紀錄依時間倒序 |
+| | test_audit_log_is_private_to_each_merchant | 只看得到自己的紀錄 |
+| | test_rejected_webhooks_are_audited_without_the_body | 被拒絕的 webhook 留下紀錄，但不記錄內容 |
 | test_simulator.py | test_scenarios_end_to_end | 8 個模擬情境串成完整流程 |
 | | test_signature_is_not_returned_in_full | 簽章截斷 |
 

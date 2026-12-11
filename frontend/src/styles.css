@@ -175,3 +175,7 @@ th { color: var(--muted); font-weight: 600; font-size: 0.8rem; }
 .row-msg.ok { color: var(--green); }
 .row-msg.err { color: var(--red); }
 td.wrap { white-space: normal; min-width: 180px; }
+
+.alert-warn { background: var(--amber-bg); color: var(--amber); }
+.alert-warn a { color: inherit; font-weight: 700; }
+.hint { color: var(--muted); font-size: 0.82rem; margin: 0; }

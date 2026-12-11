@@ -86,3 +86,8 @@ class AssignIn(BaseModel):
 class SimulateIn(BaseModel):
     invoiceId: str = Field(max_length=36)
     scenario: Scenario
+
+
+class PasswordChangeIn(BaseModel):
+    currentPassword: str = Field(min_length=1, max_length=200)
+    newPassword: str = Field(min_length=1, max_length=200)
